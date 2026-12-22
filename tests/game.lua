@@ -8,7 +8,7 @@ local M = { available = false }
 
 local roots = {
 	os.getenv("WORLDGEN_GAME_SCRIPTS"),
-	"../../../ProjectObsidian/ObsidianLauncher/internal/research/scripts",
+	"../../../../ProjectObsidian/ObsidianLauncher/internal/research/scripts",
 }
 
 local function read(root, name)
