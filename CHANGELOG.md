@@ -2,7 +2,7 @@
 
 New, changed, fixed or removed features, one line each, brief and direct. The section for a release becomes the release notes.
 
-## Next
+## 0.5.0
 
 - New: `land` in a profile raises the ground in levels of 10 metres, with cliffs up to 30 metres high and ramps between them. Every objective stays within reach on foot, and enemies find the ramps.
 - New: dunes, wooded hills, snow banks and volcanoes on level ground, up to 72 metres wide and 21 metres high. Larger maps keep room for the widest ones before the ground is raised.

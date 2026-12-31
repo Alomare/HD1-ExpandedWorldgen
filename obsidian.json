@@ -1,12 +1,17 @@
 {
   "obsidian": 1,
   "id": "alomare.expandedworldgen",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "name": {
     "en": "Expanded Worldgen"
   },
   "description": {
-    "en": "A library for mods that change how mission maps are made: bigger maps, new outlines, several biomes on one map, sloped ground, scattered props and land beyond the map edge. Does nothing until another mod uses it."
+    "en": "A library for mods that change how mission maps are made: cliffs, ramps, dunes, volcanoes, peaks, skyscrapers and city roads, bigger maps, new outlines and several biomes on one map. Does nothing until another mod uses it.",
+    "pt-BR": "Uma biblioteca para mods que mudam como os mapas das missões são feitos: penhascos, rampas, dunas, vulcões, picos, arranha-céus e ruas de cidade, mapas maiores, novos contornos e vários biomas no mesmo mapa. Não faz nada até que outro mod a use.",
+    "zh-CN": "供模组使用的库，用于改变任务地图的生成方式：悬崖、坡道、沙丘、火山、山峰、摩天大楼与城市道路，更大的地图、全新的轮廓，以及同一地图上的多种生态。在其他模组使用它之前没有任何效果。",
+    "fr": "Une bibliothèque pour les mods qui changent la création des cartes de mission : falaises, rampes, dunes, volcans, pics, gratte-ciel et rues de ville, cartes plus grandes, nouveaux contours et plusieurs biomes sur une même carte. Ne fait rien tant qu'un autre mod ne l'utilise pas.",
+    "es": "Una biblioteca para mods que cambian cómo se crean los mapas de las misiones: acantilados, rampas, dunas, volcanes, picos, rascacielos y calles de ciudad, mapas más grandes, nuevos contornos y varios biomas en un mismo mapa. No hace nada hasta que otro mod la usa.",
+    "ru": "Библиотека для модов, которые меняют создание карт заданий: обрывы, подъёмы, дюны, вулканы, пики, небоскрёбы и городские дороги, карты большего размера, новые очертания и несколько биомов на одной карте. Ничего не делает, пока её не использует другой мод."
   },
   "authors": [
     "Alomare"
