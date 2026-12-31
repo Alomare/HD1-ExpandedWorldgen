@@ -1,8 +1,21 @@
 # Rules for this repository
 
-**Tests:** `luajit tests/run.lua` from the repository root (LuaJIT at `ProjectObsidian/ObsidianLauncher/target/luajit/luajit.exe`). `tests/test_game.lua` runs the game's own compiled generator (`tests/game.lua` loads the `.ljbc` dumps from `ObsidianLauncher/internal/research/scripts`, never committed here) with the mod hooked in; on GitHub those tests skip. After any change to `src/level.lua` or `src/shapes.lua` also run `luajit tools/soak.lua 600`: it must end with `0 with a problem`.
+**Tests:** `luajit tests/run.lua` from the repository root (LuaJIT at `ProjectObsidian/ObsidianLauncher/target/luajit/luajit.exe`). `tests/test_game.lua` runs the game's own compiled generator (`tests/game.lua` loads the `.ljbc` dumps from `ObsidianLauncher/internal/research/scripts`, never committed here) with the mod hooked in; on GitHub those tests skip. After any change to `src/level.lua`, `src/shapes.lua` or `src/land.lua` also run `luajit tools/soak.lua 600`: it must end with `0 with a problem`.
 
 **How it works:** `src/level.lua` wraps the steps of `GeneratedLevel`. The mod makes the outline (`shapes.lua`), says which biome each cell is (`regions.lua`), works out heights and tilts after placement (`relief.lua`) and plans props (`props.lua`); placing objectives and set pieces and tracing the edge stay the game's functions, called on tables the mod prepared. `profile.lua` turns what a rule answered into settled, clamped choices.
+
+**Land** (profile `land`): `src/land.lua` plans levels of ground over the corners of the cells (cliffs, ramps, walls, dunes, roads, peaks) and answers heights and ways (`landmarks` keeps room for the widest dunes and volcanoes before the ground is raised, as raised ground rarely leaves any); `src/lava.lua` sets on fire who stands in the lava of a volcano; `src/walkers.lua` sends enemies up the ramps (the game has no navmesh); `src/sight.lua` hides what stands between the camera and a Helldiver. The pieces are made by `tools/terrain/build.py` (about 26 s, one process per biome, needs the installed game for the size of its rocks), rocks and trees by `formations.py`, a city by `city.py` and `buildings.py`, which writes `res/land`, `src/landdata.lua` and the `resources` of `obsidian.json`. Always build every biome: `build.py <biome>` leaves landdata with that biome alone.
+
+- `tiles.py` cliffs and ramps, `formations.py` walls, peaks and trees, `swells.py` dunes (`drift`), hills and craters, `volcano.py` the lava in them (`pools` answers where it stands, for the drawing, the map data and the stones), `roads.py` streets, `buildings.py` and `city.py` building fronts and towers; `unitw.py`, `cook.py`, `levelw.py` write units, collision and levels. Tests: `python tests/test_terrain.py [Class]`.
+- `fringe.py` makes the sheets that hide the straight line between two biomes: strips for level borders, tilted patches for slopes; `src/fringe.lua` lays them (`RANK`: which ground lies over which). They are drawn only, 11 to 16 cm thick, and end under the ground, so the edge seen is where they cross it.
+- Neighbours meet because every border has one profile (`tiles.Profile`), and a wall follows the profile of the ground in front of it (`formations.Ground`). Colors and normals fade to those of the plain ground at a border. A new piece needs the same.
+- On a cliff the rocks stand on the ground under it (`formations.COLUMNS`, `Site.column`). A boulder that narrows at both ends and is sunk half into a slope looks like a pod hanging in the air.
+- Buildings copy the city of the game: cut corners, light bands, dark ledges, its signs and shops, no lit windows. The user asked for the closest match.
+- The game's rocks carry their own collision; own ground has an invisible steeper surface where nobody should climb.
+- A collision's look-up tree: an inner node's first integer is minus the absolute index of the node to go on with when the box is missed. Wrong, and the game freezes when something walks there.
+- Own ground units have one node, `wg_ground` (the top of a cliff `wg_top`): `Unit.has_node` tells ground from rock.
+- The leaves of the game are drawn from above only (`formations.TREES` puts a second crown upside down under each).
+- Any new piece has to look seamless, flow into its neighbours and show no repeats.
 
 **What must hold:**
 

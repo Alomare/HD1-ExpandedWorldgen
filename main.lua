@@ -14,6 +14,7 @@ local shapes = obsidian.module("src/shapes")
 local regions = obsidian.module("src/regions")
 local profiles = obsidian.module("src/profile")
 local view = obsidian.module("src/view")
+local lava = obsidian.module("src/lava")
 
 level.log = function(text)
 	obsidian.log(text)
@@ -32,9 +33,27 @@ local function camera_position(manager)
 	return nil
 end
 
+-- Where the Helldivers played on this machine are: { { x, y, z, unit }, ... }, at chest height.
+local function helldivers()
+	local boot, Unit = rawget(_G, "Boot"), rawget(_G, "Unit")
+	local st = boot and boot.state_machine and boot.state_machine:get_current_state()
+	local out = {}
+	for _, p in ipairs(type(st) == "table" and st.players or {}) do
+		local go = p.player_go
+		if go and go:owned() and go:has("avatar_unit") then
+			local unit = go:get("avatar_unit")
+			if unit and Unit.alive(unit) then
+				local at = Unit.world_position(unit, 0)
+				out[#out + 1] = { at.x, at.y, at.z + lava.CHEST, unit }
+			end
+		end
+	end
+	return out
+end
+
 -- Units far from the camera are hidden by their size (src/view.lua); backdrop pieces and props far
 -- from it too, where a profile asks for that.
-local frame, view_failed, light_failed, last_time = 0, false, false, nil
+local frame, view_failed, sight_failed, light_failed, lava_failed, last_time = 0, false, false, false, false, nil
 local function clock()
 	local ok, t = pcall(function() return rawget(_G, "Application").time_since_launch() end)
 	return ok and t or os.clock()
@@ -52,6 +71,20 @@ if obsidian.on_frame then
 			if not ok then
 				view_failed = true
 				obsidian.log("draw distances stopped: " .. tostring(err))
+			end
+		end
+		if not sight_failed and frame % 2 == 0 then
+			local ok, err = pcall(function() level.sight(pos.x, pos.y, pos.z, helldivers()) end)
+			if not ok then
+				sight_failed = true
+				obsidian.log("seeing through cliffs stopped: " .. tostring(err))
+			end
+		end
+		if not lava_failed and frame % 12 == 0 then
+			local ok, err = pcall(function() lava.burn(helldivers(), level.lava) end)
+			if not ok then
+				lava_failed = true
+				obsidian.log("burning lava stopped: " .. tostring(err))
 			end
 		end
 		local t = clock()

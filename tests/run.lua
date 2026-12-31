@@ -39,7 +39,7 @@ function near(got, want, tolerance, what)
 end
 
 local only = arg and arg[1]
-for _, file in ipairs({ "tests/test_core.lua", "tests/test_game.lua" }) do
+for _, file in ipairs({ "tests/test_core.lua", "tests/test_land.lua", "tests/test_walkers.lua", "tests/test_fringe.lua", "tests/test_game.lua" }) do
 	if not only or file:find(only, 1, true) then
 		local tests = dofile(file)
 		for _, t in ipairs(tests) do test(file .. " " .. t[1], t[2]) end

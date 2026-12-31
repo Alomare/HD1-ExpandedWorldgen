@@ -296,6 +296,14 @@ test("profile: one that changes nothing is plain", function()
 	yes(not profiles.is_plain(profiles.resolve({ relief = 4 }, CTX, rng.new(1, "p"))))
 end)
 
+test("profile: peaks, hills and roads on level ground, and nothing at all when none is asked", function()
+	local p = profiles.resolve({ land = { levels = 0, rocks = 1, swells = 0, roads = 0 }, relief = 9 }, CTX, rng.new(1, "p"))
+	eq(p.land.levels, 0); eq(p.land.rocks, 1); eq(p.relief, nil)
+	eq(profiles.resolve({ land = { levels = 0, rocks = 0, swells = 0, roads = 0 } }, CTX, rng.new(1, "p")).land, nil)
+	eq(profiles.resolve({ land = 0 }, CTX, rng.new(1, "p")).land, nil, "a plain 0 is flat ground")
+	eq(profiles.resolve({ land = 3 }, CTX, rng.new(1, "p")).land.levels, 3)
+end)
+
 test("props: land inside their piece, only on the kinds and biomes asked, the same each time", function()
 	local entries = {
 		{ x = 2, y = 3, size_x = 1, size_y = 1, wg_cat = "common", wg_biome = 1 },
@@ -357,12 +365,63 @@ test("view: a unit at the edge of its distance stays until it is past it by the 
 	eq(p.n, 1, "back within reach")
 end)
 
+local sight = obsidian.module("src/sight")
+
+test("sight: what stands between the camera and the Helldiver is hidden, and comes back", function()
+	local d = { x = 0, y = 0, r = 3, z0 = 0, z1 = 10 }
+	yes(sight.crossed(d, -10, 0, 1, 10, 0, 5), "through it")
+	yes(not sight.crossed(d, -10, 0, 11, 10, 0, 15), "over it")
+	yes(not sight.crossed(d, -10, 4, 1, 10, 4, 5), "past it")
+	yes(not sight.crossed(d, -10, 0, 1, -5, 0, 5), "before it")
+	yes(sight.crossed(d, 1, 0, -5, 1, 0, 25), "straight down through it")
+
+	local hidden = {}
+	local S = sight.new(function(t, on) hidden[t] = on or nil end)
+	local k = grid.key
+	-- A cliff 10 m high south of y = 0, with a rock on it; a rock beside the way; one far off.
+	S.add("top", { x = 12, y = -12, r = 12, z0 = 0, z1 = 10 }, true, { k(0, -1) })
+	S.add("rock", { x = 12, y = -4, r = 3, z0 = 0, z1 = 9 }, false, { k(0, -1) })
+	S.add("beside", { x = 2, y = -4, r = 3, z0 = 0, z1 = 9 }, false, { k(0, -1) })
+	S.add("far", { x = 12, y = 60, r = 3, z0 = 0, z1 = 9 }, false, { k(0, 2) })
+	local function height(_, y) return y < 0 and 10 or 0 end
+	S.update({ { 12, 2, 1.2, 12, -6, 15 } }, height)
+	eq(hidden.top, true); eq(hidden.rock, true); eq(hidden.beside, nil); eq(hidden.far, nil)
+	-- Further north the line runs over the cliff.
+	S.update({ { 12, 12, 1.2, 12, 4, 15 } }, height)
+	eq(hidden.top, nil); eq(hidden.rock, nil)
+	-- On top of the cliff nothing is in the way.
+	S.update({ { 12, -14, 11.2, 12, -21, 25 } }, height)
+	eq(next(hidden), nil)
+	S.update({}, height)
+	eq(next(S.hidden), nil)
+end)
+
 test("view: distance is to the nearest cell of a wide piece", function()
 	local p = view.piece(2, 3, 4, 3, {}, {})
 	near(view.distance(p, 80, 80), 0, 1e-9, "inside")
 	near(view.distance(p, 48 - 30, 84), 30, 1e-9, "west")
 	near(view.distance(p, 120 + 3, 96 + 4), 5, 1e-9, "north-east corner")
 	eq(view.clamp_scale(0), nil); eq(view.clamp_scale(100), view.MAX_SCALE); eq(view.clamp_scale("2"), 2)
+end)
+
+test("manifest: every script another one asks for ships with the mod", function()
+	local function read(path)
+		local f = assert(io.open(path, "rb"))
+		local text = f:read("*a")
+		f:close()
+		return text
+	end
+	local listed, todo, seen = read("obsidian.json"):match('"modules"%s*:%s*(%b[])'), { "main" }, {}
+	while #todo > 0 do
+		local name = table.remove(todo)
+		for m in read(name .. ".lua"):gmatch('obsidian%.module%("([^"]+)"%)') do
+			if not seen[m] then
+				seen[m], todo[#todo + 1] = true, m
+				yes(listed:find('"' .. m .. '.lua"', 1, true), m .. " is in the manifest")
+			end
+		end
+	end
+	yes(seen["src/level"])
 end)
 
 return T

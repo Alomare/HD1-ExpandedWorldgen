@@ -1,5 +1,5 @@
 -- Builds many maps with the game's own generator and this mod, and reports what went wrong:
---   luajit tools/soak.lua [maps] [draw]
+--   luajit tools/soak.lua [maps] [draw|run] [profile]
 -- Needs the game's scripts (tests/game.lua). With `draw`, prints the last map of each profile:
 -- capital letters are ground by biome (A the planet's own), lower case the edge, digits objectives'
 -- pieces, + the extraction.
@@ -30,6 +30,7 @@ level.install(obsidian.hook)
 
 local maps = tonumber(arg[1]) or 600
 local draw = arg[2] == "draw"
+local only = arg[3]
 local ENVS = { "desert", "forest", "snow", "lava", "city" }
 local ENEMIES = { "bugs", "cyborgs", "illuminates" }
 local PROFILES = {
@@ -41,8 +42,11 @@ local PROFILES = {
 	{ id = "mixed", biomes = { "any" }, layout = "any", size = 1.5 },
 	{ id = "three biomes", biomes = { "any", "any" }, layout = "any", shape = "any", size = 2 },
 	{ id = "hills", relief = { height = 10, rough = 0.8 }, size = 1.5, shape = "any" },
+	{ id = "land", shape = "blob", size = 2, land = { levels = 3 } },
+	{ id = "level land", shape = "any", size = 1.6, land = { levels = 0, rocks = 1, swells = 1, roads = 1 }, biomes = { "any" }, layout = "any" },
+	{ id = "high land", shape = "any", size = 1.5, land = { levels = 5, cover = 0.9 }, biomes = { "any" }, layout = "any" },
 	{ id = "everything", shape = "any", size = 2.5, biomes = { "any", "any" }, layout = "any", relief = 8, backdrop = 2,
-		objectives = { scale = 1.5, max = 9 }, props = { { unit = "props/x", per_tile = { 0, 2 } } } },
+		land = { levels = 4 }, objectives = { scale = 1.5, max = 9 }, props = { { unit = "props/x", per_tile = { 0, 2 } } } },
 }
 
 local function picture(l)
@@ -71,6 +75,7 @@ end
 
 local total, bad = 0, 0
 for _, p in ipairs(PROFILES) do
+	if not only or p.id == only then
 	level.rules = { { owner = "soak", fn = function() return p end } }
 	if p.id == "game" then level.rules = {} end
 	local stats = { maps = 0, errors = 0, open = 0, gave_up = 0, ground = 0, objectives = 0, no_extract = 0, widest = 0, pieces = 0, failed = 0 }
@@ -125,6 +130,7 @@ for _, p in ipairs(PROFILES) do
 		p.id, stats.maps, stats.errors, stats.failed, stats.open, stats.no_extract, stats.gave_up, stats.ground / stats.maps,
 		stats.objectives / stats.maps, stats.pieces / stats.maps, stats.widest))
 	if draw and last then print(picture(last)) end
+	end
 end
 print(total .. " maps, " .. bad .. " with a problem")
 os.exit(bad == 0 and 0 or 1)

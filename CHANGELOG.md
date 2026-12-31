@@ -4,6 +4,17 @@ New, changed, fixed or removed features, one line each, brief and direct. The se
 
 ## Next
 
+- New: `land` in a profile raises the ground in levels of 10 metres, with cliffs up to 30 metres high and ramps between them. Every objective stays within reach on foot, and enemies find the ramps.
+- New: dunes, wooded hills, snow banks and volcanoes on level ground, up to 72 metres wide and 21 metres high. Larger maps keep room for the widest ones before the ground is raised.
+- New: volcanoes hold lakes of lava, and streams of lava run down from the widest ones. Lava sets Helldivers on fire.
+- New: rock pillars, icy horns, great trees and towers up to 90 metres high stand on the map.
+- New: walls of cliffs, peaks, wooded ridges or skyscrapers close the map, their foot following the ground beside them.
+- New: city levels are joined by wide stairs and by building fronts in the style of the city blocks of the game, with shops and signs.
+- New: streets, avenues, expressways and malls run through cities, with crossings and roundabouts.
+- New: where two biomes meet, the ground of one now runs out over the other with a torn edge and loose patches. The border was a straight line before.
+- New: rocks and walls between the camera of the game and a Helldiver are hidden while they are in the way. Only the picture of each player changes.
+- Fixed: forest maps kept their standard size and outline whatever the profile asked.
+- Fixed: on maps of several biomes with a forest, the game crashed when Helldivers walked into swamps or when lightning struck while the light was that of another biome.
 - Changed: draw distances change at most 300 units a frame, and leave alone any unit of the map that is gone or replaced.
 
 ## 0.4.0

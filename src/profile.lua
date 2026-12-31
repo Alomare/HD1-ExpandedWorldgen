@@ -10,6 +10,7 @@ local M = {}
 M.BIOMES = { "desert", "forest", "snow", "lava", "city" }
 M.MAX_BLOCKS = 170 -- 680 cells of ground: more than any map of the game, under what a 24 by 24 one holds
 M.MAX_RINGS = 4
+M.MAX_LEVELS = 5 -- steps of 10 m
 
 local function clamp(v, lo, hi, default)
 	v = tonumber(v)
@@ -82,6 +83,20 @@ function M.resolve(p, ctx, rng)
 		if out.relief.height <= 0 then out.relief = nil end
 	end
 
+	-- Levels of ground (src/land.lua) take the place of relief.
+	if p.land then
+		local l = type(p.land) == "table" and p.land or tonumber(p.land) ~= 0 and { levels = tonumber(p.land) } or { levels = 0, rocks = 0, swells = 0, roads = 0 }
+		out.land = {
+			levels = math.floor(clamp(l.levels, 0, M.MAX_LEVELS, 3)),
+			cover = clamp(l.cover, 0, 1, 0.5),
+			ramps = clamp(l.ramps, 0, 1, 0.5),
+			rocks = clamp(l.rocks, 0, 1, 0.5), -- how many peaks stand on the free ground
+			swells = clamp(l.swells, 0, 1, 0.35), -- the share of the free ground that dunes and hills take
+			roads = clamp(l.roads, 0, 1, 0.4), -- and roads, in cities
+		}
+		if out.land.levels + out.land.rocks + out.land.swells + out.land.roads == 0 then out.land = nil else out.relief = nil end
+	end
+
 	local o = type(p.objectives) == "table" and p.objectives or {}
 	out.objectives = {
 		scale = clamp(o.scale, 0.25, 4, 1),
@@ -134,7 +149,7 @@ end
 
 -- Whether a settled profile changes anything at all. One that doesn't leaves the level untouched.
 function M.is_plain(out)
-	return out.shape == "vanilla" and out.size == 1 and #out.biomes == 1 and not out.relief
+	return out.shape == "vanilla" and out.size == 1 and #out.biomes == 1 and not out.relief and not out.land
 		and out.objectives.scale == 1 and not out.objectives.max and not out.objectives.max_unique
 		and not out.objectives.filter and not out.open and not out.remix and not out.backdrop
 		and #out.props == 0 and #out.packages == 0

@@ -8,6 +8,8 @@
 --   mission   the game's step, with the profile's budget and filter
 --   unique, rare, special
 --             the game's step once per biome, on that biome's part of the ground with its pieces
+--             (before the special step, with `land`: the levels of the ground, src/land.lua; slopes take
+--             their cells, and the pieces left to place fall on level ground)
 --   edge      the game's step; each edge piece then takes the biome of the ground beside it
 --   common    other biomes' ground is filled first; the game's step fills the rest and re-bases
 --   after     backdrop rings, relief (heights and tilts), props are planned from the finished list
@@ -19,6 +21,10 @@ local rng_lib = obsidian.module("src/rng")
 local shapes = obsidian.module("src/shapes")
 local regions = obsidian.module("src/regions")
 local relief_lib = obsidian.module("src/relief")
+local land_lib = obsidian.module("src/land")
+local sight_lib = obsidian.module("src/sight")
+local fringe_lib = obsidian.module("src/fringe")
+local walkers = obsidian.module("src/walkers")
 local profiles = obsidian.module("src/profile")
 local props_lib = obsidian.module("src/props")
 local view_lib = obsidian.module("src/view")
@@ -257,8 +263,14 @@ end
 local function reshape(self, wg)
 	local p = wg.profile
 	local own = shapes.from_area(self.area_map)
-	if not own then return end
-	local n0 = shapes.count(own)
+	local n0 = own and shapes.count(own)
+	if not own then
+		-- A web of paths (forest): the size counts its cells. The one cell of a Retaliatory Strike is left
+		-- alone, and so is a web that keeps its shape and size.
+		if #self.area_map_lookup < 4 or (p.shape == "vanilla" and p.size <= 1) then return end
+		own = shapes.unpinch(shapes.from_area(self.area_map, true), wg.rng:fork("web"), math.floor(p.across / 2))
+		n0 = math.max(1, math.floor(#self.area_map_lookup / 4 + 0.5))
+	end
 	local n = math.max(4, math.min(p.max_blocks, shapes.blocks_for(n0, p.size)))
 	-- The units the map's own pieces would hold stay within M.OWN_UNITS (they always load, see
 	-- M.UNIT_BUDGET): the heaviest biome of the map sets how many units a cell may bring.
@@ -408,6 +420,175 @@ local function with_budget(self, wg, original, ...)
 end
 
 ----------------------------------------------------------------------------------------------------
+-- land: levels, cliffs and ramps over the cells, once everything a mission needs has its place.
+
+M.LAND = "expandedworldgen/"
+
+-- The plainest piece of a biome: what a slope is drawn as on the map.
+local function plain_piece(biome)
+	for _, m in ipairs(biome.env.common) do
+		if m.size[1] == 1 and m.size[2] == 1 then return m end
+	end
+	return biome.env.common[1]
+end
+
+M.SMALL = 45 -- free cells under which the extraction's place is held for it
+M.PEAKS = 0.14 -- peaks to every cell of a map, at the most rocks
+
+local function raise_land(self, wg)
+	local cells, groups, by_entry = {}, {}, {}
+	for k in pairs(self.area_map) do cells[k] = true end
+	for _, k in ipairs(grid.sorted(self.collision_map)) do
+		cells[k] = true
+		local e = self.collision_map[k]
+		if not by_entry[e] then
+			by_entry[e] = {}
+			groups[#groups + 1] = by_entry[e]
+		end
+		table.insert(by_entry[e], k)
+	end
+	-- A piece in the hole of another one stands on its level.
+	for _, e in ipairs(self.spawn_list) do
+		local x0, y0, x1, y1 = grid.span(e.x, e.y, e.rot or 0, e.size_x or 1, e.size_y or 1)
+		local mine = by_entry[e]
+		if mine and (x1 > x0 or y1 > y0) then
+			for x = x0, x1 do
+				for y = y0, y1 do
+					if cells[key(x, y)] then mine[#mine + 1] = key(x, y) end
+				end
+			end
+		end
+	end
+	local function biome_at(k)
+		local x, y = unkey(k)
+		return wg.layout and wg.layout.at(x, y) or 1
+	end
+	local function biome_name(k) return wg.biomes[biome_at(k)].name end
+	local data = obsidian.module("src/landdata")
+	-- Room for the widest dunes, hills and craters is kept level.
+	local kept = {}
+	if not wg.profile.open and wg.profile.land.swells > 0 then
+		local room = {}
+		for k in pairs(cells) do room[k] = self.area_map[k] and not self.collision_map[k] or nil end
+		kept = land_lib.landmarks(room, wg.rng:fork("landmarks"), data.swells, biome_name)
+		for _, g in ipairs(kept) do groups[#groups + 1] = g end
+	end
+	local plan = land_lib.plan({ cells = cells, fixed = groups, rng = wg.rng:fork("land"), opts = wg.profile.land, city = function(k) return biome_name(k) == "city" end })
+	-- What rolls or stands on the free ground takes its cells now: the steps that follow fill nearly every one.
+	local free, n = {}, 0
+	for k, t in pairs(plan.tiles) do
+		n = n + 1
+		free[k] = t.shape == "flat" and self.area_map[k] and not self.collision_map[k] or nil
+	end
+	if not wg.profile.open then
+		land_lib.swells(plan, free, wg.rng:fork("swells"), data.swells, wg.profile.land.swells, biome_name, kept)
+		land_lib.roads(plan, free, wg.rng:fork("roads"), wg.profile.land.roads, biome_name)
+	end
+	local G = land_lib.ground(plan, data, { biome = biome_name, rng = wg.rng:fork("ground") })
+	for _, k in ipairs(grid.sorted(plan.tiles)) do
+		if (plan.tiles[k].shape ~= "flat" or plan.tiles[k].swell or plan.tiles[k].road) and not self.collision_map[k] then
+			local x, y = unkey(k)
+			local b = biome_at(k)
+			local e = place(self, { name = plain_piece(wg.biomes[b]).name, size = { 1, 1 } }, x, y, plan.tiles[k].turn, nil, true)
+			e.wg_cat, e.wg_biome, e.wg_land = "land", b, M.LAND .. G.piece(k)
+		end
+	end
+	wg.relief, wg.land_biome = G, biome_at
+	wg.kept = {}
+	if wg.profile.open then return end
+	local rocks = land_lib.rocks(plan, free, wg.rng:fork("peaks"), data.pillars, math.floor(n * wg.profile.land.rocks * M.PEAKS + 0.5))
+	for _, r in ipairs(rocks) do
+		for _, k in ipairs(r.cells) do wg.kept[k] = true end
+	end
+	G.add_rocks(rocks)
+end
+
+-- Ground nobody can walk to is kept from the special step (enemy nests), and the ground of the peaks from
+-- every step but the common one; fn runs without it.
+-- Takes cells out of the free ground; the function it answers puts them back.
+local function shut(self, cells)
+	local out = {}
+	for _, k in ipairs(cells) do
+		if self.area_map[k] then
+			self.area_map[k] = nil
+			local at = index_of(self.area_map_lookup, k)
+			if at then table.remove(self.area_map_lookup, at) end
+			out[#out + 1] = k
+		end
+	end
+	return function()
+		for _, k in ipairs(out) do
+			self.area_map[k] = true
+			self.area_map_lookup[#self.area_map_lookup + 1] = k
+		end
+	end
+end
+
+local function on_open_land(self, wg, step, fn)
+	local cells = {}
+	for _, k in ipairs(grid.sorted(self.area_map)) do
+		if wg.kept[k] or (step == "special" and wg.relief.plan.closed[k]) then cells[#cells + 1] = k end
+	end
+	local open = shut(self, cells)
+	local ok, err = pcall(fn)
+	open()
+	if not ok then error(err, 0) end
+end
+
+-- A small map can fill up before its extraction is placed, and the game stops there. The room for it (and for the
+-- drop point some missions add) is held back from the pieces before it.
+local function hold_extraction(self, wg)
+	if #self.area_map_lookup > M.SMALL then return end
+	local held, taken = {}, {}
+	for _, list in ipairs({ self.environment.extract or {}, self.environment.droppoint or {} }) do
+		local w, h = 0, 0
+		for _, m in ipairs(list) do w, h = math.max(w, m.size[1], m.size[2]), math.max(h, m.size[1], m.size[2]) end
+		local spots = {}
+		for _, k in ipairs(grid.sorted(self.area_map)) do
+			local x, y = unkey(k)
+			local cells = {}
+			for i = 0, w - 1 do
+				for j = 0, h - 1 do
+					local at = key(x + i, y + j)
+					if self.area_map[at] and not taken[at] then cells[#cells + 1] = at end
+				end
+			end
+			if w > 0 and #cells == w * h then spots[#spots + 1] = cells end
+		end
+		if #spots > 0 then
+			for _, k in ipairs(spots[wg.rng:fork("extraction"):int(1, #spots)]) do held[#held + 1], taken[k] = k, true end
+		end
+	end
+	wg.open_extraction = shut(self, held)
+end
+
+-- The walls round the map, in place of the pieces of the game's edge step (from + 1 on).
+local function wall_land(self, wg, from)
+	for i = #self.spawn_list, from + 1, -1 do table.remove(self.spawn_list, i) end
+	for _, k in ipairs(grid.sorted(self.collision_map)) do
+		if self.collision_map[k].is_edge then self.collision_map[k] = nil end
+	end
+	for k in pairs(self.edge_map) do self.edge_map[k] = nil end
+	local rim = wg.relief.plan.rim
+	for _, k in ipairs(grid.sorted(rim)) do
+		if not self.collision_map[k] then
+			local x, y = unkey(k)
+			local b = wg.land_biome(k)
+			local e = place(self, { name = plain_piece(wg.biomes[b]).name, size = { 1, 1 } }, x, y, rim[k].turn, true, true)
+			e.wg_cat, e.wg_biome, e.hide_on_map = "edge", b, true
+			e.wg_land = M.LAND .. wg.relief.piece(k)
+			self.edge_map[k] = true
+		end
+	end
+	-- Slim peaks on the ground that is still free: the game fills it with its plainest pieces next.
+	local free, n = {}, 0
+	for k in pairs(self.area_map) do
+		if not self.collision_map[k] and not wg.kept[k] then free[k], n = true, n + 1 end
+	end
+	wg.relief.add_rocks(land_lib.rocks(wg.relief.plan, free, wg.rng:fork("rocks"), obsidian.module("src/landdata").pillars, math.floor(n * wg.profile.land.rocks + 0.5), true))
+end
+
+----------------------------------------------------------------------------------------------------
 -- edge: each piece of the game's edge takes the biome of the ground it stands beside.
 
 local EDGE_LISTS = { "edge_fill", "edge_straight", "edge_concave", "edge_convex" }
@@ -455,7 +636,12 @@ local function finish(self, wg, dx, dy)
 	local x0, y0, x1, y1 = grid.bounds(self.collision_map)
 	if not x0 then return end
 
-	if p.backdrop then
+	if wg.relief and wg.relief.land then
+		wg.relief.shift(dx, dy)
+		for _, e in ipairs(self.spawn_list) do e.wg_pos, e.wg_quat = wg.relief.place(e) end
+	end
+
+	if p.backdrop and not p.land then
 		-- Rings of plain cliff outside the edge, so a low camera sees land where the map stops.
 		local rings, stream = p.backdrop.rings, wg.rng:fork("backdrop")
 		local near = {}
@@ -504,7 +690,18 @@ end
 -- relief says. The game asks for a level's object sets, then loads it, one piece after another.
 
 local function path_of(wg, e)
+	if e.wg_land then return e.wg_land end
 	return (wg.biomes[e.wg_biome or 1] or wg.biomes[1]).path .. e.level_name
+end
+
+-- What a drawn unit of the land may hide: "top", the ground on top of a cliff; "rock", what stands on the ground;
+-- nil for all other ground and for small stones, which never hide anybody. The mod's ground units carry a node of
+-- that name (tools/terrain/unitw.py). rx, ry, rz: half its size.
+function M.in_the_way(unit, rx, ry, rz)
+	local Unit = G("Unit")
+	if Unit.has_node(unit, "wg_top") then return "top" end
+	if Unit.has_node(unit, "wg_ground") or rz < 1.3 or rx + ry < 1.6 then return nil end
+	return "rock"
 end
 
 local function spawn(self, wg, original, spawner, register, ...)
@@ -605,6 +802,34 @@ local function spawn(self, wg, original, spawner, register, ...)
 			wg.units[#wg.units + 1] = { unit = unit, x = q.x, y = q.y }
 		end
 	end
+	-- Peaks on the free ground (land.rocks), each a level of its own.
+	wg.peaks = {}
+	if wg.relief and wg.relief.land then
+		local ok, err = pcall(function()
+			for i, r in ipairs(wg.relief.stones) do
+				local path = ("%s%s/pillar_%d"):format(M.LAND, r.biome, r.size)
+				local level = proxy:load_level_with_object_sets(("wg_peak_%d"):format(i), path, false, {}, nil,
+					Vector3(r.x, r.y, r.z), Quaternion(Vector3(0, 0, 1), r.yaw))
+				units = units + #Level.units(level)
+				wg.peaks[i] = { level = level, x = r.x, y = r.y, radius = r.radius }
+			end
+		end)
+		if not ok then M.log("peaks failed: " .. tostring(err)) end
+	end
+	-- The second halves of walls (land.ground).
+	wg.extras = {}
+	if wg.relief and wg.relief.land then
+		local ok, err = pcall(function()
+			for i, r in ipairs(wg.relief.extras) do
+				local a = r.turn * math.pi / 4
+				local level = proxy:load_level_with_object_sets(("wg_extra_%d"):format(i), M.LAND .. r.piece, false, {}, nil,
+					Vector3(r.x, r.y, r.z), Quaternion.from_elements(0, 0, math.sin(a), math.cos(a)))
+				units = units + #Level.units(level)
+				wg.extras[i] = { level = level, x = r.x, y = r.y }
+			end
+		end)
+		if not ok then M.log("extras failed: " .. tostring(err)) end
+	end
 	-- Bridges under the gaps between tilted pieces (relief.bridges): loaded hidden, collision only.
 	wg.bridges = 0
 	if wg.relief and wg.bridge and not M.dbg("no_bridges") then
@@ -632,53 +857,105 @@ local function spawn(self, wg, original, spawner, register, ...)
 		if not ok then M.log("bridges failed: " .. tostring(err)) end
 	end
 
+	-- Which biome each cell's ground is, for its borders and for the light (M.light). Not all cells a piece
+	-- spans are its own: the corner some leave out belongs to the piece that stands there.
+	wg.cell_biome = {}
+	for k, e in pairs(self.collision_map) do
+		if e.level and not e.wg_backdrop then wg.cell_biome[k] = e.wg_biome or 1 end
+	end
+	-- The ground of one biome drifts out over that of the next (src/fringe.lua).
+	wg.fringes = {}
+	if #wg.biomes > 1 then
+		local ok, err = pcall(function()
+			local cells = {}
+			for k, b in pairs(wg.cell_biome) do
+				local name = wg.biomes[b].name
+				cells[k] = fringe_lib.RANK[name] and name
+			end
+			local height = wg.relief and wg.relief.height or function() return 0 end
+			for i, p in ipairs(fringe_lib.plan({ cells = cells, height = height, data = obsidian.module("src/landdata").fringe, rng = wg.rng:fork("fringe") })) do
+				if units + 1 > M.BRIDGE_UNITS then break end
+				local level = proxy:load_level_with_object_sets(("wg_fringe_%d"):format(i), M.LAND .. p.piece, false, {}, nil,
+					Vector3(p.x, p.y, p.z), Quaternion.from_elements(p.quat.x, p.quat.y, p.quat.z, p.quat.w))
+				units = units + #Level.units(level)
+				wg.fringes[i] = { level = level, piece = p.piece, x = p.x, y = p.y }
+			end
+		end)
+		if not ok then M.log("borders of biomes failed: " .. tostring(err)) end
+	end
+
 	-- Draw distances (src/view.lua): every piece's units the game doesn't track, with their size.
 	do
 		local ok, err = pcall(function()
 			local EntityAux = G("EntityAux")
 			local pieces, n = {}, 0
+			wg.sight = sight_lib.new(M.draw_entry)
+			local M4 = G("Matrix4x4")
+			-- Rocks, cliffs and towers of the land, for the line of sight (src/sight.lua).
+			local function in_sight(entry, pose, ext, x0, y0, x1, y1)
+				local c = M4.translation(pose)
+				-- The box is turned with its unit: how far it reaches along the world's axes.
+				local rx, ry, rz = 0, 0, 0
+				for axis, e in pairs({ x = ext.x, y = ext.y, z = ext.z }) do
+					local d = M4[axis](pose)
+					rx, ry, rz = rx + math.abs(d.x) * e, ry + math.abs(d.y) * e, rz + math.abs(d.z) * e
+				end
+				local what = M.in_the_way(entry.unit, rx, ry, rz)
+				if not what then return end
+				local cells = {}
+				for cx = x0, x1 do for cy = y0, y1 do cells[#cells + 1] = key(cx, cy) end end
+				wg.sight.add(entry, { x = c.x, y = c.y, r = (rx + ry) / 2 * sight_lib.SLACK, z0 = c.z - rz, z1 = c.z + rz }, what == "top", cells)
+			end
+			-- land: a piece made for this mod. far: how much farther than others it is drawn.
+			local function add(level, x0, y0, x1, y1, land, far)
+				local units, radii = {}, {}
+				for _, u in ipairs(Level.units(level)) do
+					-- Only the meshes drawn when the level loaded: levels hold units and meshes that are
+					-- hidden on purpose (volumes, markers), and showing one again draws it (seen in game:
+					-- red sheets over the map).
+					local shown = {}
+					if Unit.alive(u) and not (EntityAux and EntityAux.is_entity(u)) then
+						for m = 0, Unit.num_meshes(u) - 1 do
+							if Unit.mesh_visibility(u, m) then shown[#shown + 1] = m end
+						end
+					end
+					if #shown > 0 then
+						local got, pose, ext = pcall(Unit.box, u)
+						local entry = { unit = u, meshes = shown, name = tostring(u), count = Unit.num_meshes(u) }
+						units[#units + 1] = entry
+						radii[#radii + 1] = ((got and ext) and math.sqrt(ext.x * ext.x + ext.y * ext.y + ext.z * ext.z) or 1) * (far or 1)
+						if land and got and ext then in_sight(entry, pose, ext, x0, y0, x1, y1) end
+					end
+				end
+				pieces[#pieces + 1] = view_lib.piece(x0, y0, x1, y1, units, radii)
+				n = n + #units
+			end
 			for _, e in ipairs(list) do
 				if e.level then
-					local units, radii = {}, {}
-					for _, u in ipairs(Level.units(e.level)) do
-						-- Only the meshes drawn when the level loaded: levels hold units and meshes that are
-						-- hidden on purpose (volumes, markers), and showing one again draws it (seen in game:
-						-- red sheets over the map).
-						local shown = {}
-						if Unit.alive(u) and not (EntityAux and EntityAux.is_entity(u)) then
-							for m = 0, Unit.num_meshes(u) - 1 do
-								if Unit.mesh_visibility(u, m) then shown[#shown + 1] = m end
-							end
-						end
-						if #shown > 0 then
-							local got, _, ext = pcall(Unit.box, u)
-							units[#units + 1] = { unit = u, meshes = shown, name = tostring(u), count = Unit.num_meshes(u) }
-							radii[#radii + 1] = (got and ext) and math.sqrt(ext.x * ext.x + ext.y * ext.y + ext.z * ext.z) or 1
-						end
-					end
 					local x0, y0, x1, y1 = grid.span(e.x, e.y, e.rot or 0, e.size_x or 1, e.size_y or 1)
-					pieces[#pieces + 1] = view_lib.piece(x0, y0, x1, y1, units, radii)
-					n = n + #units
+					add(e.level, x0, y0, x1, y1, e.wg_land ~= nil, e.wg_land and e.wg_cat == "edge" and M.WALLS_FAR)
 				end
+			end
+			for _, q in ipairs(wg.peaks) do
+				local cx, cy = math.floor(q.x / grid.TILE + 0.5), math.floor(q.y / grid.TILE + 0.5)
+				add(q.level, cx - 1, cy - 1, cx, cy, true, M.WALLS_FAR)
+			end
+			for _, q in ipairs(wg.extras) do
+				local cx, cy = math.floor(q.x / grid.TILE), math.floor(q.y / grid.TILE)
+				add(q.level, cx, cy, cx, cy, true, M.WALLS_FAR)
+			end
+			for _, q in ipairs(wg.fringes) do
+				local cx, cy = math.floor(q.x / grid.TILE), math.floor(q.y / grid.TILE)
+				add(q.level, cx, cy, cx, cy)
 			end
 			wg.view = { pieces = pieces, units = n, next = 1 }
-			-- Which biome each cell's ground is, for the light (M.light).
-			wg.cell_biome = {}
-			for _, e in ipairs(list) do
-				if e.level and not e.wg_backdrop then
-					local x0, y0, x1, y1 = grid.span(e.x, e.y, e.rot or 0, e.size_x or 1, e.size_y or 1)
-					for cx = x0, x1 do
-						for cy = y0, y1 do wg.cell_biome[key(cx, cy)] = e.wg_biome or 1 end
-					end
-				end
-			end
 		end)
 		if not ok then M.log("draw distances failed: " .. tostring(err)) end
 	end
 	M.active = self
 	wg.world_units = units
-	M.log(("map spawned: %d pieces, %d props, %s level entities, highest ground %.1f m, %d units sheared, %d units in the world, %d backdrop pieces left out, %d bridges of %d units, steepest %.1f degrees"):format(#list, #wg.units,
-		tostring(spawner and spawner.num_level_entities), wg.relief and wg.relief.top or 0, wg.sheared or 0, units, wg.cut or 0, wg.bridges or 0, wg.bridge_units or 0, wg.relief and wg.relief.steepest or 0))
+	M.log(("map spawned: %d pieces, %d props, %s level entities, highest ground %.1f m, %d units sheared, %d units in the world, %d backdrop pieces left out, %d bridges of %d units, steepest %.1f degrees, %d peaks, %d drifts between biomes"):format(#list, #wg.units,
+		tostring(spawner and spawner.num_level_entities), wg.relief and wg.relief.top or 0, wg.sheared or 0, units, wg.cut or 0, wg.bridges or 0, wg.bridge_units or 0, wg.relief and wg.relief.steepest or 0, #wg.peaks, #wg.fringes))
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -760,27 +1037,41 @@ end
 -- everything; a number scales the distances. Pieces are gone through a share at a time, so a frame
 -- never walks a whole map.
 M.view_scale = 1
+M.WALLS_FAR = 2 -- the rocks of walls and peaks are drawn this much farther than others: they are the skyline
 M.VIEW_SHARE = 0.5 -- of the pieces each call
 M.VIEW_CHANGES = 300 -- units shown or hidden in one frame at most; the rest wait for the next frames
+
+-- A unit of the map is drawn while the camera is near enough and it isn't in the way (src/sight.lua).
+local function draw(entry)
+	-- Level units can be gone (destroyed by the level's flow or the game), and the handle of one
+	-- can come back as another unit (seen in game: the game ended a few seconds into a city map).
+	-- Touching either ends the game, so a unit is touched only while it is still the one recorded.
+	if entry.dead then return end
+	local Unit = G("Unit")
+	if not Unit.alive(entry.unit) or tostring(entry.unit) ~= entry.name or Unit.num_meshes(entry.unit) ~= entry.count then
+		entry.dead = true
+		M.stale = (M.stale or 0) + 1
+		if M.stale <= 3 then M.log("draw distances: a unit of the map is gone or replaced, left alone (" .. M.stale .. ")") end
+		return
+	end
+	for _, m in ipairs(entry.meshes) do Unit.set_mesh_visibility(entry.unit, m, not entry.away and not entry.hidden) end
+end
+
+function M.draw_entry(entry, hidden)
+	entry.hidden = hidden or nil
+	draw(entry)
+end
+
+local function show(entry, on)
+	entry.away = not on or nil
+	draw(entry)
+end
+
 function M.view(x, y)
 	local self = M.active
 	local wg = self and self.wg
 	local v = wg and wg.view
 	if not v then return 0 end
-	local Unit = G("Unit")
-	local function show(entry, on)
-		-- Level units can be gone (destroyed by the level's flow or the game), and the handle of one
-		-- can come back as another unit (seen in game: the game ended a few seconds into a city map).
-		-- Touching either ends the game, so a unit is touched only while it is still the one recorded.
-		if entry.dead then return end
-		if not Unit.alive(entry.unit) or tostring(entry.unit) ~= entry.name or Unit.num_meshes(entry.unit) ~= entry.count then
-			entry.dead = true
-			v.stale = (v.stale or 0) + 1
-			if v.stale <= 3 then M.log("draw distances: a unit of the map is gone or replaced, left alone (" .. v.stale .. ")") end
-			return
-		end
-		for _, m in ipairs(entry.meshes) do Unit.set_mesh_visibility(entry.unit, m, on) end
-	end
 	local scale, changed = M.view_scale, 0
 	if not scale then
 		if v.scaled then
@@ -799,6 +1090,21 @@ function M.view(x, y)
 		changed = changed + view_lib.update(p, x, y, scale, show)
 	end
 	return changed
+end
+
+-- What stands between the camera at (x, y, z) and this machine's Helldivers is hidden. who: their places,
+-- { { x, y, z }, ... }. M.see_through false leaves everything drawn.
+M.see_through = true
+function M.sight(x, y, z, who)
+	local self = M.active
+	local wg = self and self.wg
+	local S = wg and wg.sight
+	if not S or S.count == 0 then return end
+	local lines = {}
+	if M.see_through then
+		for i, p in ipairs(who) do lines[i] = { p[1], p[2], p[3], x, y, z } end
+	end
+	S.update(lines, wg.relief.height)
 end
 
 -- Light of other biomes. A viewport has one shading environment, the planet's, and the props of
@@ -820,6 +1126,24 @@ function M.light_name(path, name, env_name)
 	if name == "shading_environment_01" or name == "shading_environment_02" then return path .. name end
 	if name == "shading_environment_03" and env_name ~= "city" then return path .. name end
 	return path .. "shading_environment_01"
+end
+
+-- Forests have lights that no other planet has: those of swamps ("swamp_day") and the flash of a storm
+-- ("lightning"). Asked of another environment, the engine reads past its table and the game ends (seen in game: a
+-- Helldiver in a swamp under the light of a city, lightning while the light was that of snow).
+local HELD = { default = true, dawn = true, day = true, dusk = true, night = true } -- by every planet's environment
+local function has_setting(path, name)
+	local planet = type(path) == "string" and path:match("^env_(%a+)/")
+	return not planet or planet == "forest" or HELD[name] or false
+end
+
+-- The settings, { name, weight, name, weight, ... }, that an environment holds.
+function M.light_settings(path, settings)
+	local out = {}
+	for i = 1, #settings - 1, 2 do
+		if has_setting(path, settings[i]) then out[#out + 1], out[#out + 2] = settings[i], settings[i + 1] end
+	end
+	return out
 end
 
 local function read_shading(SE, env, name, kind)
@@ -867,8 +1191,7 @@ function M.light(x, y, dt)
 					owned[e[1]] = true
 				end
 			end
-			local settings = {}
-			for i, s in ipairs(v.shading_environment_settings or {}) do settings[i] = s end
+			local settings = M.light_settings(path, v.shading_environment_settings or {})
 			v:set_shading_environment(path)
 			if #settings >= 2 then v:set_shading_environment_settings(unpack(settings)) end
 			SE.blend(env, v.shading_environment_settings)
@@ -911,6 +1234,13 @@ function M.height(x, y)
 	return 0
 end
 
+-- How high the lava of a volcano stands at a position of the mission, nil where there is none.
+function M.lava(x, y)
+	local wg = not M.dbg("no_hooks") and M.active and M.active.wg
+	if wg and wg.relief and wg.relief.lava then return wg.relief.lava(x, y) end
+	return nil
+end
+
 function M.install(hook)
 	-- A step of this mod that fails is logged and marks the level broken: the planning steps after it
 	-- are then the game's own. The steps that load and draw (`always`) still run, because pieces
@@ -950,17 +1280,26 @@ function M.install(hook)
 		local from = #self.spawn_list
 		with_budget(self, wg, original, ...)
 		tag(self, wg, from, "mission", 1, "mission")
+		try(wg, "extraction", hold_extraction, self, wg)
 	end)
 
 	guarded("generate_extract", function(original, self, wg, ...)
 		local from = #self.spawn_list
+		if wg.open_extraction then wg.open_extraction() wg.open_extraction = nil end
 		original(self, ...)
 		tag(self, wg, from, "extract", 1, "extract")
 	end)
 
 	for _, step in ipairs({ "unique", "rare", "special" }) do
 		guarded("generate_" .. step, function(original, self, wg, ...)
+			if step == "special" and wg.profile.land then try(wg, "land", raise_land, self, wg) end
+			if wg.broken then return original(self, ...) end
 			if wg.profile.open then return end
+			if wg.kept and wg.relief then
+				local args, n = { ... }, select("#", ...)
+				on_open_land(self, wg, step, function() per_biome(self, wg, original, step, nil, unpack(args, 1, n)) end)
+				return
+			end
 			-- With relief, the special pieces (most of the wide ones) stay between the lines where the
 			-- ground may change slope (relief.strips); unique and rare ones are placed one by one
 			-- and keep the whole ground.
@@ -994,6 +1333,10 @@ function M.install(hook)
 		local ok, err = pcall(original, self, ...)
 		self.environment.edge_straight = straight
 		if not ok then error(err, 0) end
+		if wg.relief and wg.relief.land then
+			try(wg, "walls", wall_land, self, wg, from)
+			return
+		end
 		try(wg, "edge biomes", rebiome_edge, self, wg, from)
 	end)
 
@@ -1098,9 +1441,20 @@ function M.install(hook)
 
 	-- The game keeps found paths under a key that two pairs of cells can share once a map is wider
 	-- than ten cells. With a profile the path is found again each time.
-	guarded("get_waypoints", function(original, self, wg, ...)
+	-- On levels of ground, patrols are led over the ramps: the flat cells of the way, and the last one.
+	guarded("get_waypoints", function(original, self, wg, from, to, ...)
 		self.waypoints_cache = {}
-		return original(self, ...)
+		local G = wg.relief
+		if G and G.land and wg.done then
+			local target = self:get_closest_position_on_level(to)
+			local way = G.way(from.x, from.y, target.x, target.y)
+			if way then
+				local out = {}
+				for i, p in ipairs(way) do out[i] = { x = p[1], y = p[2], z = 0 } end
+				return out
+			end
+		end
+		return original(self, from, to, ...)
 	end)
 
 	-- Relief: SpawnManager casts a ray down from 100 m and takes the hit only between -0.5 and 1 m (a
@@ -1115,6 +1469,11 @@ function M.install(hook)
 		physics.make_raycast = function(world, callback, ...)
 			local function report(hit, pos, ...)
 				local h = hit and pos and wg.relief and wg.relief.height(pos.x, pos.y) or 0
+				-- Nothing comes down on a high rock, over the edge of a cliff or where nobody can go: told as
+				-- ground out of reach, the game looks for another place.
+				if hit and pos and wg.relief and wg.relief.land and not wg.relief.fit(pos.x, pos.y) then
+					return callback(hit, G("Vector3")(pos.x, pos.y, 50), ...)
+				end
 				if h == 0 then return callback(hit, pos, ...) end
 				local aux = G("Vector3Aux")
 				local box = aux.box
@@ -1193,6 +1552,17 @@ function M.install(hook)
 		end
 		return original(self, path, pos, ...)
 	end)
+
+	hook("ViewportProxy", "set_shading_environment_setting", function(original, self, name, ...)
+		if type(name) == "string" and not has_setting(self.shading_environment_path, name) then return end
+		return original(self, name, ...)
+	end)
+
+	walkers.install(hook, function()
+		local wg = not M.dbg("no_walkers") and M.active and M.active.wg
+		local G = wg and wg.relief
+		return G and G.land and G or nil
+	end, function(text) M.log(text) end)
 end
 
 return M

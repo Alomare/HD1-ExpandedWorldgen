@@ -2,9 +2,7 @@
 
 A library for HELLDIVERS (2015) mods, for [Obsidian Launcher](https://github.com/Alomare/ObsidianLauncher).
 
-Expanded Worldgen changes how the maps of planet missions are made: size, outline, several biomes on one map, sloped ground, scattered props and land beyond the map edge. Installed alone, the library changes nothing. Mods give the library a rule, and the rule answers a profile for each mission.
-
-[Revamped Maps](https://github.com/Alomare/HD1-RevampedMaps) is a mod built on the library, with every feature as an option.
+Expanded Worldgen changes how the maps of planet missions are made: size, outline, several biomes on one map, cliffs and ramps, dunes and hills, peaks, city roads, scattered props and land beyond the map edge. Installed alone, the library changes nothing. Mods give the library a rule, and the rule answers a profile for each mission.
 
 ## How it works
 
@@ -46,9 +44,10 @@ Every field is optional. Numbers outside the limits are brought inside them.
 | `across` | The most blocks of 2 by 2 tiles across, 4 to 19 |
 | `max_blocks` | The most blocks of ground, up to 170 |
 | `shape_opts` | Knobs of the shape: `aspect`, `width`, `parts`, `inner`, `compact`, `loops` |
-| `biomes` | Biomes besides the one of the planet: `"desert"`, `"forest"`, `"snow"`, `"lava"`, `"city"`, `"any"`, or `{ env = "snow", weight = 2 }`. Up to three more |
+| `biomes` | Biomes besides the one of the planet: `"desert"`, `"forest"`, `"snow"`, `"lava"`, `"city"`, `"any"`, or `{ env = "snow", weight = 2 }`. Up to three more. Where two meet, ash lies over snow, snow over sand, sand over grass, and all of them over streets |
 | `own_weight` | The share of the biome of the planet, 1 by default |
 | `layout` | How biomes share the map: `"split"`, `"bands"`, `"patches"`, `"core"`, `"any"` |
+| `land` | Levels of ground, 1 to 5, or `{ levels, cover, ramps, rocks, swells, roads }`. `levels`: how many steps of 10 metres the ground may rise. `cover`: the share of the map that rises (0.5). `ramps`: the share of single steps that are ramps and not cliffs (0.5). `rocks`: how many peaks stand on the map (0.5). `swells`: the share of the free ground dunes, hills and volcanoes take (0.35). Larger maps keep room for the widest ones, and the lava of volcanoes sets Helldivers on fire. `roads`: the same for roads in cities (0.4). All from 0 to 1. With `levels = 0` the rest stands on level ground. Takes the place of `relief` and `backdrop` |
 | `relief` | Terrain height in metres, or `{ height, step, rough }`: the range from lowest to highest ground (up to 80), the most one tile rises (up to 10, about 23 degrees along one axis), and how often the ground slopes (0 to 1) |
 | `objectives` | `{ scale, max, max_unique, filter }`: a multiplier for the objective budget, the caps (6 and 10 in the game), and `filter(piece, mission)` answering whether an objective piece may be used |
 | `open` | `true` leaves out the set pieces, for open ground |
@@ -75,7 +74,8 @@ A piece in `remix` is a table as in the `EnvironmentSettings` of the game: `name
 - Planet missions only. Boss missions, Retaliatory Strikes and Proving Grounds keep the maps of the game.
 - A map is 40 tiles across at most, edge included (960 metres). The game sends positions as 16 bits over 1000 metres each way.
 - A world holds at most 65536 units. Maps are planned so the pieces fit in 38000 units, counted from the units the pieces of each biome hold, so the largest maps of lava and desert planets come out smaller than the size asked; backdrop rows stop where the world would pass 45000.
-- Terrain height is the sum of one profile along each axis, because the game lays flat pieces that can be lifted and tilted but not bent. Each piece is drawn sheared onto its slope, but its collision is turned, so it covers less ground across: hidden slabs of desert ground (2 units each) close the gaps under the borders. On steep ground the collision of walls and buildings leans by the angle of the slope while what is drawn stays upright.
+- `land` uses pieces made for the library, one set for each biome, added to the bundles of the planet types: about 37 MB for each faction. A piece of the game always stands on one level.
+- With `relief`, terrain height is the sum of one profile along each axis, because the game lays flat pieces that can be lifted and tilted but not bent. Each piece is drawn sheared onto its slope, but its collision is turned, so it covers less ground across: hidden slabs of desert ground (2 units each) close the gaps under the borders. On steep ground the collision of walls and buildings leans by the angle of the slope while what is drawn stays upright.
 - One sound environment per map, that of the planet. The light follows the biome under the camera, switching after 1.5 seconds and easing the sun, ambient and fog colours over 2 seconds; the rest of the light changes at once.
 - Draw distances: the meshes of the map's pieces are hidden past a distance that grows with their size (40 m plus 20 m for each metre of radius, at scale 1). Units the game tracks (objectives, doors, destructibles) are always drawn.
 - A prop unit must be named, and in a loaded package. Spawning a unit from a package that is not loaded, or by a hashed name, stops the game.

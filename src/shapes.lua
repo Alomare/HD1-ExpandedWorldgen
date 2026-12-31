@@ -382,14 +382,16 @@ function M.to_area(set, area, lookup)
 end
 
 -- The blocks of an area the game made, or nil when the area isn't on the even lattice (the one cell
--- of a Retaliatory Strike map, say), which this mod then leaves alone.
-function M.from_area(area)
+-- of a Retaliatory Strike map, say), which this mod then leaves alone. `loose` takes every block the
+-- area touches instead: forest maps are webs of paths one cell wide.
+function M.from_area(area, loose)
 	local set = {}
 	for k in pairs(area) do
 		local x, y = unkey(k)
 		local bx, by = math.floor(x / 2), math.floor(y / 2)
 		set[key(bx, by)] = true
 	end
+	if loose then return set end
 	for k in pairs(set) do
 		local bx, by = unkey(k)
 		for dx = 0, 1 do

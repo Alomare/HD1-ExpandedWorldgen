@@ -12,4 +12,4 @@ tests export-ignore
 tools export-ignore
 
 # Game resources are binary.
-res/* binary
+res/** binary
