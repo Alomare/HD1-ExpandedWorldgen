@@ -795,6 +795,26 @@ function M.ground(plan, data, opts)
 		cells[k] = c
 		G.top = math.max(G.top, c.z + c.rise)
 	end
+	-- A wall with ground of several biomes along it is made of the one that runs out over the others: the foot of
+	-- a wall rises, and would swallow a sheet laid over it (src/fringe.lua). Both halves of a wall are the same.
+	local beside = {}
+	local rank = obsidian.module("src/fringe").RANK
+	for _, k in ipairs(grid.sorted(plan.rim)) do
+		local x, y = unkey(k)
+		beside[k] = plan.rim[k].parts[1].by
+		local most = 0
+		for _, d in ipairs(AROUND) do
+			local n = key(x + d[1], y + d[2])
+			local r = plan.tiles[n] and rank[opts.biome(n)] or 0
+			if r > most then beside[k], most = n, r end
+		end
+		if most > 0 then
+			for _, q in ipairs(plan.rim[k].parts) do q.by = beside[k] end
+		end
+	end
+	-- The cell of ground a wall takes the biome of.
+	function G.beside(k) return beside[k] end
+
 	-- The second halves of walls, in metres: { x, y, z, turn, piece }.
 	G.extras = {}
 	local function one(count) return "_" .. (1 + math.floor(stream:float() * count)) end

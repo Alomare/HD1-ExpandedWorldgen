@@ -573,7 +573,7 @@ local function wall_land(self, wg, from)
 	for _, k in ipairs(grid.sorted(rim)) do
 		if not self.collision_map[k] then
 			local x, y = unkey(k)
-			local b = wg.land_biome(k)
+			local b = wg.land_biome(wg.relief.beside(k))
 			local e = place(self, { name = plain_piece(wg.biomes[b]).name, size = { 1, 1 } }, x, y, rim[k].turn, true, true)
 			e.wg_cat, e.wg_biome, e.hide_on_map = "edge", b, true
 			e.wg_land = M.LAND .. wg.relief.piece(k)
@@ -867,13 +867,14 @@ local function spawn(self, wg, original, spawner, register, ...)
 	wg.fringes = {}
 	if #wg.biomes > 1 then
 		local ok, err = pcall(function()
-			local cells = {}
+			local cells, walls = {}, {}
 			for k, b in pairs(wg.cell_biome) do
 				local name = wg.biomes[b].name
 				cells[k] = fringe_lib.RANK[name] and name
+				walls[k] = self.collision_map[k].wg_land and self.collision_map[k].is_edge or nil
 			end
 			local height = wg.relief and wg.relief.height or function() return 0 end
-			for i, p in ipairs(fringe_lib.plan({ cells = cells, height = height, data = obsidian.module("src/landdata").fringe, rng = wg.rng:fork("fringe") })) do
+			for i, p in ipairs(fringe_lib.plan({ cells = cells, walls = walls, height = height, data = obsidian.module("src/landdata").fringe, rng = wg.rng:fork("fringe") })) do
 				if units + 1 > M.BRIDGE_UNITS then break end
 				local level = proxy:load_level_with_object_sets(("wg_fringe_%d"):format(i), M.LAND .. p.piece, false, {}, nil,
 					Vector3(p.x, p.y, p.z), Quaternion.from_elements(p.quat.x, p.quat.y, p.quat.z, p.quat.w))

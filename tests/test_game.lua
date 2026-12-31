@@ -846,6 +846,40 @@ test("land: whole maps in every biome, closed by walls, each piece of the game s
 	yes(pieces > 1000, "slopes: " .. pieces)
 end)
 
+test("land: on maps of several biomes, the foot of each wall runs out over the ground of the others", function()
+	local borders, hidden = 0, 0
+	for k = 1, 4 do
+		local l = land_map(ENVS[k], k, true, { biomes = { "any", "any" }, layout = "patches" })
+		no_failures()
+		local G = l.wg.relief
+		local laid = {}
+		for _, f in ipairs(l.wg.fringes) do
+			local at = grid.key(math.floor(f.x / 24 * 2 + 0.5), math.floor(f.y / 24 * 2 + 0.5))
+			laid[at] = laid[at] or f.piece
+		end
+		for n, e in ipairs(l.spawn_list) do
+			if e.is_edge then
+				local own = e.wg_land:match("^expandedworldgen/(%a+)/")
+				eq(l.wg.biomes[e.wg_biome].name, own, "known as what is drawn")
+				for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
+					local o = l.collision_map[grid.key(e.x + d[1], e.y + d[2])]
+					if o and not o.is_edge and not o.wg_backdrop and l.wg.biomes[o.wg_biome].name ~= own then
+						borders = borders + 1
+						-- Not where the ground climbs a cliff along the wall: rocks stand there.
+						local piece = laid[grid.key(2 * e.x + 1 + d[1], 2 * e.y + 1 + d[2])]
+						if piece then
+							hidden = hidden + 1
+							eq(piece:match("^(%a+)/"), own, "the wall's ground lies on top")
+						end
+					end
+				end
+			end
+		end
+	end
+	yes(borders > 20, "borders " .. borders)
+	yes(hidden >= 0.85 * borders, "hidden " .. hidden .. " of " .. borders)
+end)
+
 test("land: the mission can be walked, and patrols are led over the ramps", function()
 	for i, env in ipairs(ENVS) do
 		for k = 1, 5 do

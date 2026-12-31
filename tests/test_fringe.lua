@@ -6,7 +6,7 @@ local fringe = obsidian.module("src/fringe")
 local T = {}
 local function test(name, fn) T[#T + 1] = { name, fn } end
 local key = grid.key
-local DATA = { strips = 6, patches = { 3.4, 1.7, 0.9 }, variants = 3 }
+local DATA = { strips = 6, patches = { 3.4, 1.7, 0.9 }, variants = 3, rise = { 0, 0, 0.18, 0.63, 1.26, 1.9, 2.8, 4.1, 5.7 } }
 
 -- A map of 6 by 6 cells, one biome on each side of x = 72.
 local function halves(a, b)
@@ -15,8 +15,8 @@ local function halves(a, b)
 	return out
 end
 
-local function plan(cells, height, seed)
-	return fringe.plan({ cells = cells, height = height or function() return 0 end, data = DATA, rng = rng.new(seed or 1, "fringe") })
+local function plan(cells, height, seed, walls)
+	return fringe.plan({ cells = cells, walls = walls, height = height or function() return 0 end, data = DATA, rng = rng.new(seed or 1, "fringe") })
 end
 
 -- A point of a piece's own space on the map.
@@ -96,6 +96,64 @@ test("fringe: nothing hangs over the edge of a cliff", function()
 		local reach = p.piece:find("strip") and 13 or DATA.patches[tonumber(p.piece:match("patch(%d)"))] * 0.8
 		yes(math.abs(p.y - 60) > reach or p.z < 1, p.piece .. " at " .. p.y)
 	end
+end)
+
+test("fringe: the ground of a wall runs out over the ground of the map, up a ramp too", function()
+	-- The three columns in the west are walls. The ground beside them climbs 10 metres over the third row.
+	local walls = {}
+	for x = 0, 2 do for y = 0, 5 do walls[key(x, y)] = true end end
+	local function ramp(y) return math.max(0, math.min(10, (y - 48) * 10 / 24)) end
+	for _, case in ipairs({ { "snow", "city" }, { "desert", "forest" }, { "city", "snow" } }) do
+		local flat = plan(halves(case[1], case[2]), nil, 3, walls)
+		eq(#flat, 6)
+		for _, p in ipairs(flat) do yes(p.piece:find("^" .. case[1] .. "/strip_"), p.piece) end
+		-- The height data knows nothing of the ground in a wall: it answers the foot of the ramp there.
+		local list, patches = plan(halves(case[1], case[2]), function(x, y) return x < 72 and 0 or ramp(y) end, 3, walls), 0
+		for _, p in ipairs(list) do
+			yes(p.piece:find("^" .. case[1] .. "/"), p.piece)
+			near(p.z, ramp(p.y), 0.35, p.piece .. " at " .. p.y)
+			if p.piece:find("patch") then patches = patches + 1 end
+		end
+		yes(patches > 8, "patches " .. patches)
+		for y = 50, 70 do
+			local covered = false
+			for _, p in ipairs(list) do
+				local r = DATA.patches[tonumber(p.piece:match("patch(%d)")) or 0] or 0
+				covered = covered or (p.x - 72) ^ 2 + (p.y - y) ^ 2 < (0.75 * r) ^ 2
+			end
+			yes(covered, "the border shows at " .. y)
+		end
+	end
+end)
+
+test("fringe: the border between two walls is hidden from the ground up to the rocks", function()
+	-- Walls in the two rows in the south, ground in the north.
+	local walls = {}
+	for x = 0, 5 do for y = 0, 1 do walls[key(x, y)] = true end end
+	local list = plan(halves("snow", "desert"), nil, 3, walls)
+	local lowest = 48
+	for d = 0, 5 do
+		local covered = false
+		for _, p in ipairs(list) do
+			local r = DATA.patches[tonumber(p.piece:match("patch(%d)")) or 0]
+			if r then
+				covered = covered or (p.x - 72) ^ 2 + (p.y - (48 - d)) ^ 2 < (0.8 * r) ^ 2
+			else
+				covered = covered or p.y - 13 < 48 - d
+			end
+		end
+		yes(covered, "the border shows " .. d .. " metres into the wall")
+	end
+	for _, p in ipairs(list) do
+		yes(p.piece:find("^snow/"), p.piece)
+		if p.y < 48 then
+			lowest = math.min(lowest, p.y)
+			local d = 48 - p.y
+			local i = math.floor(d)
+			near(p.z, DATA.rise[i + 1] + (DATA.rise[i + 2] - DATA.rise[i + 1]) * (d - i), 0.4, "it lies on the slope at the foot of the wall")
+		end
+	end
+	yes(lowest > 40, "nothing inside the rocks: " .. lowest)
 end)
 
 return T

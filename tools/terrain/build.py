@@ -246,7 +246,7 @@ def main(biomes):
     data.append("\twalls = { " + ", ".join(f"{n} = {v}" for n, v in tiles.WALLS) + " },")
     data.append(f"\tfronts = {tiles.FRONTS},\n\troads = {roads.COUNT},")
     data.append("\tpillars = { " + ", ".join("{ %g, %g }" % q for q in tiles.PILLARS) + " },")
-    data.append(f"\tfringe = {{ strips = {fringe.STRIPS}, patches = {{ " + ", ".join("%g" % r for r in fringe.PATCHES) + f" }}, variants = {fringe.VARIANTS} }},")
+    data.append(f"\tfringe = {{ strips = {fringe.STRIPS}, patches = {{ " + ", ".join("%g" % r for r in fringe.PATCHES) + f" }}, variants = {fringe.VARIANTS}, rise = {{ " + ", ".join("%.2f" % formations.scree(w) for w in range(9)) + " } },")
     kinds = "{ " + ", ".join(str(n) for _, n in sorted(swells.COUNT.items())) + " }"
     data.append("\tswells = { " + ", ".join(f"{b} = {kinds}" for b in biomes if b in swells.FORM) + " },")
     if "lava" in biomes:        # { [cells wide] = { of each crater: { x, y, radius, height, ... } about its middle } }

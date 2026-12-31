@@ -455,6 +455,34 @@ test("ground: a wall is made of what the ground before it is made of", function(
 	end
 end)
 
+test("ground: a wall between two biomes is made of the one that runs out over the other, both halves of it", function()
+	local RANK = obsidian.module("src/fringe").RANK
+	local mixed = 0
+	for seed = 1, 40 do
+		local cells, fixed = map(9, 10, seed)
+		local function biome(k) local x, y = unkey(k); return (x + y) % 5 < 2 and "forest" or x % 2 == 0 and "snow" or "lava" end
+		local p = land.plan({ cells = cells, fixed = fixed, rng = rng.new(seed, "land"), opts = { levels = 3, cover = 0.6 } })
+		local g = land.ground(p, data, { biome = biome, rng = rng.new(seed, "ground") })
+		local extra = {}
+		for _, r in ipairs(g.extras) do extra[key(math.floor(r.x / 24), math.floor(r.y / 24))] = r.piece end
+		for k, t in pairs(p.rim) do
+			local x, y = unkey(k)
+			local own, most, least = g.piece(k):match("^(%a+)/"), 0, 9
+			for _, d in ipairs({ { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } }) do
+				local n = key(x + d[1], y + d[2])
+				if cells[n] then most, least = math.max(most, RANK[biome(n)]), math.min(least, RANK[biome(n)]) end
+			end
+			if most > 0 then
+				eq(RANK[own], most, "seed " .. seed .. " " .. t.shape)
+				eq(biome(g.beside(k)), own)
+				if extra[k] and t.shape == "hill" then eq(extra[k]:match("^(%a+)/"), own, "the other half") end
+				if most > least then mixed = mixed + 1 end
+			end
+		end
+	end
+	yes(mixed > 50, "walls between two: " .. mixed)
+end)
+
 test("land: the foot of a wall rises and falls with the ground along it, and walls meet at one level", function()
 	local sloped, halves, notches = 0, 0, 0
 	-- The ground corners of each part, unturned, from the first end of its front to the second.
